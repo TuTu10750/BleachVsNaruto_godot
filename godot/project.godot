@@ -12,6 +12,8 @@ window/size/viewport_height=600
 window/size/window_width_override=1000
 window/size/window_height_override=750
 window/stretch/mode="canvas_items"
+; iOS 横屏格斗：0 = Landscape（只影响手持设备，Mac/桌面端无影响）。
+window/handheld/orientation=0
 
 [rendering]
 renderer/rendering_method="gl_compatibility"
