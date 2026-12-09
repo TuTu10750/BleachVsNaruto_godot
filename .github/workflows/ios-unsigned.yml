@@ -180,6 +180,11 @@ jobs:
           curl -fSL -o /tmp/export-templates.tpz \
             "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
           unzip -qo /tmp/export-templates.tpz -d "$TPL_DIR"
+          # tpz 里所有文件都在 templates/ 子目录下，Godot 只认版本目录直属的 ios.zip；
+          # 不上移会报 "No export template found .../4.7.2.stable/ios.zip"，
+          # 运行 48267856688 就是在第 7 步这么挂的（本地已复现原样报错，修后可正常导出）。
+          if [ -d "$TPL_DIR/templates" ]; then mv "$TPL_DIR/templates/"* "$TPL_DIR/"; rmdir "$TPL_DIR/templates"; fi
+          test -f "$TPL_DIR/ios.zip" || { echo "ERROR: ios.zip missing in $TPL_DIR" >&2; ls -R "$TPL_DIR" | head -30; exit 1; }
           ls "$TPL_DIR" | head -20
 
       - name: Export iOS Xcode project (Godot headless)
