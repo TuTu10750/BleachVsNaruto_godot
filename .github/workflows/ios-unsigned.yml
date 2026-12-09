@@ -1,0 +1,289 @@
+# 死神 VS 火影 Godot 版 — 云 Mac 构建未签名 IPA
+#
+# 用途：只做自玩侧载的第一步。在 GitHub 托管的 macOS runner 上，
+# 用 Godot 4.7.2 导出 iOS 工程，再用 xcodebuild 编一个未签名的 .app，
+# 打包成未签名 IPA 上传为 artifact。签名不在这里做，留在用户手机上
+# 用 LCSign 自签（Frizzle / SideStore 同类工具亦可）。
+#
+# 明确不做的事：
+# - 不含任何 Apple ID、密码、证书（.p12）、私钥、 provisioning profile。
+# - 不走 App Store / TestFlight，不需要付费开发者账号。
+# - Team ID（见下）只是写进 Xcode 工程的 DEVELOPMENT_TEAM 字段，
+#   未签名构建会跳过签名，这一步不会用它去签任何东西。
+#
+# Team ID 来源（真实值，不是占位码）：
+#   P2AJ67KZNA，取自用户 LCSign 证书截图（Apple Distribution: Manlu Zhou，
+#   Ad Hoc，G3，有效期至 2027-01-16），已填进
+#   godot/export_presets.cfg 的 application/app_store_team_id。
+#   注意：截图里那份描述文件绑的是另一个 App ID
+#   （Green9822Soybean…），不是本游戏的 bundle id，绝不要拿它来签 BVN。
+#   用户在 LCSign 里要为 bundle id local.zstar.bvn.godot 另外配描述文件/签名。
+#   证书 2027-01-16 到期：到期前要续签/重签，IPA 到期后会失效。
+#
+# 同步补丁说明（2026-12-09 补记）：
+#   本地提交里有 3 个格斗家 JSON 的同步补丁（kenshin_battousai /
+#   orihime / toushirou，共约 837KB），因为下面两个原因没法直接推上分支，
+#   改由下面 “Apply fighter JSON sync patches” 这一步在构建时打上去：
+#   - 连接器的 push_files（git/trees API）在 fork 上报 403；
+#   - 连接器的 create_or_update_file 单次参数上限约 128KB，
+#     这 3 个文件都是单行 257–293KB，传不上去。
+#   补丁脚本是本地逐字节验证过的：对上游旧文件做变换后，
+#   与本地新文件的 SHA256 逐个比对，不一致就让构建直接失败，
+#   所以打出来的 IPA 里的数据和本地提交完全一致。
+#   补齐办法：以后从一台有 git 凭证的机器上把这 3 个文件直接推上分支，
+#   再删掉这个补丁步骤（那时分支内容就和本地提交完全一致了）。
+#
+# 公开发布说明：
+#   连接器没有 Actions / artifact 工具，构建产物除了上传 artifact，
+#   还会用 GITHUB_TOKEN 发一个 prerelease，把未签名 IPA 挂成公开附件，
+#   这样不用登录 GitHub 也能下载。仓库本身就是公开的移植工程，
+#   IPA 里也没有任何密钥，所以公开附件没有额外风险。
+# Godot 版本：4.7.2（与本地工具链一致）
+# Runner：macos-26（2026-02-26 起 GA，arm64；macos-latest 目前也指向它，
+#   这里写死 macos-26，避免 alias 漂移）。
+#   Xcode 选本机上最新的 >=26 版本：有 Xcode 27 就用它（iOS 27 SDK），
+#   否则用 Xcode 26（iOS 26 SDK；部署目标是 iOS 16.0，编出的包一样能
+#   装到 iOS 27 手机上）。
+#
+# 触发：手动触发（workflow_dispatch），外加推 ios-unsigned-ci 分支时自动跑一次。
+#   加 push 触发是因为这次没有可用的“点按钮触发”入口，push 分支本身
+#   就是触发信号；只限这一个分支，不会在每次 push 到 main 时跑，
+#   避免白白烧 macOS runner 分钟数。公开仓库 macOS 分钟免费，
+#   私有仓库免费额度约每月 190 分钟。
+#
+# 已知耗时：首次导入要扫 57,469 个文件（本地弱 VM 上约 56 分钟，
+#   云 Mac 上预计 15–40 分钟），导出步骤给了 180 分钟超时。
+
+name: iOS unsigned build (cloud Mac)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios-unsigned-ci]
+
+jobs:
+  build-unsigned-ipa:
+    runs-on: macos-26
+    timeout-minutes: 360
+    permissions:
+      contents: write
+
+    env:
+      GODOT_VERSION: 4.7.2
+      BUNDLE_ID: local.zstar.bvn.godot
+      TEAM_ID: P2AJ67KZNA
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Show environment
+        run: |
+          sw_vers
+          uname -m
+          df -h
+          echo "--- Xcode apps installed ---"
+          ls /Applications/ | grep -i xcode || echo "no Xcode*.app found"
+          xcodebuild -version || true
+
+      - name: Apply fighter JSON sync patches (hash-verified)
+        run: |
+          python3 - <<'PYEOF'
+          import json, hashlib, pathlib
+          ROOT = pathlib.Path("godot/assets/full/fighter")
+          EXPECTED = {
+              "kenshin_battousai.json": "bde21bbef7c911e44886173553978847fabf94555a60e070923822504d60c8f8",
+              "orihime.json": "d5a96e34fceb1fa434038cd8318edb4e35792725172a4dcba03a3a8f696854c0",
+              "toushirou.json": "3525323351cca5d919490c9b0a3d8eba568ebf21fe2c4781e1f5a66332016f52",
+          }
+          def ren(s):
+              return s.replace("cbs5", "cbs4").replace("sh21", "sh22")
+          def rename_all(o, skip_key=None):
+              # Renamed dict keys move to the end of their parent dict,
+              # in first-appearance order (matches the converter output).
+              if isinstance(o, dict):
+                  kept, moved = {}, {}
+                  for k, v in o.items():
+                      nk = ren(k) if isinstance(k, str) else k
+                      val = v if k == skip_key else rename_all(v, skip_key)
+                      (moved if nk != k else kept)[nk] = val
+                  return {**kept, **moved}
+              if isinstance(o, list):
+                  return [rename_all(v, skip_key) for v in o]
+              if isinstance(o, str):
+                  return ren(o)
+              return o
+          def patch_cbs_flags(o):
+              o["actions"]["cbs"]["isReal"] = True
+              o["actions"]["cbs"]["isBreakDef"] = False
+              return o
+          def patch_orihime(o):
+              o = rename_all(o, skip_key="init_source")
+              o["actions"]["cbs"]["power"] = 50
+              o["actions"]["cbs"]["isBreakDef"] = True
+              c = o["collisions"][1040]
+              assert [h["id"] for h in c["hits"]] == ["cbs4"] and "cbs4atm" in c["markers"]
+              c["hits"][0]["id"] = "cbs"
+              c["markers"]["cbsatm"] = c["markers"].pop("cbs4atm")
+              for i in range(1043, 1051):
+                  f = o["collisions"][i]
+                  assert [h["id"] for h in f["hits"]] == ["cbs"] and "cbsatm" in f["markers"]
+                  f["hits"] = []
+                  del f["markers"]["cbsatm"]
+              return o
+          PATCHES = {
+              "kenshin_battousai.json": patch_cbs_flags,
+              "toushirou.json": patch_cbs_flags,
+              "orihime.json": patch_orihime,
+          }
+          for name, fn in PATCHES.items():
+              p = ROOT / name
+              data = json.loads(p.read_text(encoding="utf-8"))
+              out = json.dumps(fn(data), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+              got = hashlib.sha256(out).hexdigest()
+              assert got == EXPECTED[name], f"{name}: patched sha {got} != expected {EXPECTED[name]}"
+              p.write_bytes(out)
+              print(f"{name}: patched, sha256 matches {got[:16]}...")
+          PYEOF
+
+      - name: Select newest Xcode (>= 26)
+        run: |
+          # 优先 Xcode 27（iOS 27 SDK），其次最新的 Xcode 26；都没有就明确失败。
+          XCODE_APP=""
+          for cand in $(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -Vr) \
+                     $(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -Vr); do
+            XCODE_APP="$cand"
+            break
+          done
+          if [ -z "$XCODE_APP" ]; then
+            echo "ERROR: no Xcode 26+ found in /Applications" >&2
+            ls /Applications/
+            exit 1
+          fi
+          echo "Using Xcode: $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install Godot 4.7.2 + export templates
+        run: |
+          set -euo pipefail
+          curl -fSL -o /tmp/godot-macos.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_macos.universal.zip"
+          mkdir -p /tmp/godot
+          unzip -q /tmp/godot-macos.zip -d /tmp/godot
+          # 去掉下载隔离属性，否则 macOS 可能拒绝运行未公证的 Godot.app
+          xattr -dr com.apple.quarantine /tmp/godot/Godot.app || true
+          /tmp/godot/Godot.app/Contents/MacOS/Godot --version
+
+          TPL_DIR="$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$TPL_DIR"
+          curl -fSL -o /tmp/export-templates.tpz \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -qo /tmp/export-templates.tpz -d "$TPL_DIR"
+          ls "$TPL_DIR" | head -20
+
+      - name: Export iOS Xcode project (Godot headless)
+        timeout-minutes: 180
+        run: |
+          set -euo pipefail
+          # 预设里的 export_path 指向仓库外面（../../ios-export），
+          # 这里用命令行参数覆盖成仓库内的 ios-export/。
+          mkdir -p "$GITHUB_WORKSPACE/ios-export"
+          /tmp/godot/Godot.app/Contents/MacOS/Godot --headless \
+            --path "$GITHUB_WORKSPACE/godot" \
+            --export-release "iOS" \
+            "$GITHUB_WORKSPACE/ios-export/BleachVsNaruto-Godot.xcodeproj"
+          echo "--- exported project ---"
+          ls -la "$GITHUB_WORKSPACE/ios-export/BleachVsNaruto-Godot.xcodeproj"
+          grep -m1 "DEVELOPMENT_TEAM" "$GITHUB_WORKSPACE/ios-export/BleachVsNaruto-Godot.xcodeproj/project.pbxproj" || true
+          df -h
+
+      - name: Build unsigned .app (xcodebuild)
+        timeout-minutes: 120
+        run: |
+          set -euo pipefail
+          XCODEPROJ="$GITHUB_WORKSPACE/ios-export/BleachVsNaruto-Godot.xcodeproj"
+          # 不写死 scheme 名：从导出的工程里读第一个 scheme。
+          SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{flag=1;next} flag && NF{print $1; exit}')
+          echo "Scheme: $SCHEME"
+          test -n "$SCHEME"
+          echo "SCHEME=$SCHEME" >> "$GITHUB_ENV"
+          xcodebuild -project "$XCODEPROJ" \
+            -scheme "$SCHEME" \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath "$GITHUB_WORKSPACE/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package unsigned IPA + verify
+        run: |
+          set -euo pipefail
+          APP=$(find "$GITHUB_WORKSPACE/build/DerivedData" -name '*.app' -path '*Release-iphoneos*' -print -quit)
+          echo "App: $APP"
+          test -n "$APP"
+          test -d "$APP"
+
+          # 1) bundle id 必须对得上预设
+          GOT_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
+          echo "CFBundleIdentifier: $GOT_ID (expect $BUNDLE_ID)"
+          test "$GOT_ID" = "$BUNDLE_ID"
+
+          # 2) 可执行文件必须是 arm64（真机）
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
+          ARCHS=$(lipo -archs "$APP/$EXEC")
+          echo "Executable: $EXEC archs: $ARCHS (expect arm64)"
+          test "$ARCHS" = "arm64"
+
+          # 3) 必须是未签名：没有描述文件，codesign 报告未签名
+          if [ -e "$APP/embedded.mobileprovision" ]; then
+            echo "ERROR: embedded.mobileprovision present, expected unsigned" >&2
+            exit 1
+          fi
+          if codesign -dv "$APP" 2>&1 | grep -q "not signed"; then
+            echo "codesign: not signed (expected)"
+          else
+            echo "ERROR: app appears signed, expected unsigned" >&2
+            codesign -dv "$APP" || true
+            exit 1
+          fi
+
+          # 4) 打包成未签名 IPA
+          rm -rf "$GITHUB_WORKSPACE/staging"
+          mkdir -p "$GITHUB_WORKSPACE/staging/Payload"
+          cp -R "$APP" "$GITHUB_WORKSPACE/staging/Payload/"
+          cd "$GITHUB_WORKSPACE/staging"
+          ditto -c -k --sequesterRsrc --keepParent Payload \
+            "$GITHUB_WORKSPACE/BleachVsNaruto-Godot-unsigned.ipa"
+          cd "$GITHUB_WORKSPACE"
+          unzip -l BleachVsNaruto-Godot-unsigned.ipa | head -20
+          ls -lh BleachVsNaruto-Godot-unsigned.ipa
+          shasum -a 256 BleachVsNaruto-Godot-unsigned.ipa | tee BleachVsNaruto-Godot-unsigned.ipa.sha256
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bvn-ios-unsigned
+          path: |
+            BleachVsNaruto-Godot-unsigned.ipa
+            BleachVsNaruto-Godot-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish unsigned IPA as public release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="ios-unsigned-r${{ github.run_number }}"
+          gh release create "$TAG" \
+            BleachVsNaruto-Godot-unsigned.ipa \
+            BleachVsNaruto-Godot-unsigned.ipa.sha256 \
+            --title "BVN iOS unsigned build #${{ github.run_number }}" \
+            --notes "未签名 IPA（Godot 4.7.2，bundle id local.zstar.bvn.godot）。签名不在这里做：下载后用手机上的 LCSign 自签安装。证书 2027-01-16 到期。不要用截图里那份绑了别的 App ID 的描述文件签这个包。" \
+            --prerelease
+          echo "Release: https://github.com/${{ github.repository }}/releases/tag/$TAG"
