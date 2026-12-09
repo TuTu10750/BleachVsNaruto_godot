@@ -1,7 +1,23 @@
 """Reproducible SWF frame/data import. Requires the local 3.4 release and FFDec."""
-import json, pathlib, subprocess, xml.etree.ElementTree as E, re, hashlib, shutil, math
+import json, os, pathlib, shutil, subprocess, xml.etree.ElementTree as E, re, hashlib, shutil, math
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-JAVA='/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home/bin/java'
+def _resolve_java():
+    if os.environ.get('BVN_JAVA'):
+        return os.environ['BVN_JAVA']
+    if os.environ.get('JAVA_HOME'):
+        return str(pathlib.Path(os.environ['JAVA_HOME']) / 'bin' / 'java')
+    found = shutil.which('java')
+    if found:
+        return found
+    candidate = ROOT.parent / 'tools' / 'temurin17' / 'bin' / 'java'
+    if candidate.exists():
+        return str(candidate)
+    raise FileNotFoundError('Java not found; set BVN_JAVA or JAVA_HOME or put java on PATH')
+# Env first (BVN_JAVA / JAVA_HOME), then PATH, then this round's install
+# under ~/workspace/bvn-godot-check/tools/. The old macOS absolute path
+# (/Library/Java/.../temurin-17.jdk/...) is intentionally NOT hard-coded any
+# more; on macOS set BVN_JAVA or JAVA_HOME.
+JAVA = _resolve_java()
 FF=ROOT/'research/tools/ffdec/ffdec.jar'
 OUT=ROOT/'godot/assets'
 SOURCE=ROOT/'research/release/swf_output/assets'
