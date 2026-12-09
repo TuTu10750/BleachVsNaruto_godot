@@ -52,6 +52,12 @@
 #
 # 已知耗时：首次导入要扫 57,469 个文件（本地弱 VM 上约 56 分钟，
 #   云 Mac 上预计 15–40 分钟），导出步骤给了 180 分钟超时。
+#
+# 2026-12-10 修法（运行 48344074748）：
+#   第 7 步导出第一次成功（图标修复证实有效），第 8 步 xcodebuild 以 exit 65 挂掉，
+#   日志拿不到，首要怀疑是签名冲突（见第 8 步注释）。第 8 步追加
+#   CODE_SIGN_STYLE=Manual，并把 xcodebuild 输出存成 xcodebuild.log，
+#   失败时作为 artifact 上传，免得下次再挂时又没日志。
 
 name: iOS unsigned build (cloud Mac)
 
@@ -213,15 +219,31 @@ jobs:
           echo "Scheme: $SCHEME"
           test -n "$SCHEME"
           echo "SCHEME=$SCHEME" >> "$GITHUB_ENV"
+          # 2026-12-10 修法（运行 48344074748 第 8 步 exit 65，疑似签名冲突）：
+          # Godot 在 pbxproj 里写了 CODE_SIGN_STYLE = "Automatic"，同时 Release 配
+          # CODE_SIGN_IDENTITY = "Apple Distribution"，Xcode 16 校验签名设置时冲突报错。
+          # 这里用命令行覆盖成 Manual，配合已有的 CODE_SIGNING_ALLOWED=NO 等 flag
+          # 压住冲突；未证实（无日志），跑完才知道对不对。
+          # 输出 tee 到 xcodebuild.log，下一步失败时上传，免得再挂时没日志可看。
           xcodebuild -project "$XCODEPROJ" \
             -scheme "$SCHEME" \
             -sdk iphoneos \
             -configuration Release \
             -derivedDataPath "$GITHUB_WORKSPACE/build/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
-            build
+            build 2>&1 | tee "$GITHUB_WORKSPACE/xcodebuild.log"
+
+      - name: Upload xcodebuild log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bvn-ios-xcodebuild-log
+          path: xcodebuild.log
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Package unsigned IPA + verify
         run: |
