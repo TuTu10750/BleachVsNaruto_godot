@@ -2,6 +2,7 @@ extends Node2D
 
 const Fighter = preload("res://scripts/fighter.gd")
 const Battle = preload("res://scripts/battle.gd")
+const TouchControls = preload("res://scripts/touch_controls.gd")
 var roster: Array = []
 var battle
 var textures: Dictionary = {}
@@ -28,6 +29,7 @@ var hit_audio: AudioStreamPlayer
 var menu_root: Control
 var draw_tick := 0
 var original_ui: BVNOriginalUI
+var touch_controls = null
 var difficulty := 2
 var round_time := 90
 var watch := false
@@ -81,6 +83,12 @@ func _ready():
 	original_ui=BVNOriginalUI.new()
 	original_ui.setup(self)
 	add_child(original_ui)
+	# 触屏层（iOS/真触屏设备才启用；桌面用 --touch 强制开来调试）。
+	# 只在战斗画面可见；键盘 KEYMAPS 不受影响。
+	if DisplayServer.is_touchscreen_available() or OS.has_feature("ios") or OS.has_feature("android") or "--touch" in OS.get_cmdline_user_args():
+		touch_controls = TouchControls.new()
+		touch_controls.setup(self)
+		add_child(touch_controls)
 	var config := ConfigFile.new()
 	if config.load("user://settings.cfg")==OK:
 		for option in options: options[option]=config.get_value("options",option,options[option])
@@ -229,6 +237,10 @@ func collect_input(side: int) -> Dictionary:
 		result[action] = false
 		for key in keymaps[side][action]:
 			if Input.is_physical_key_pressed(key): result[action] = true
+	# 触屏按住状态与物理键等价合并（touch_controls 只在触屏设备上存在）。
+	if touch_controls:
+		for action in touch_controls.held_actions(side):
+			result[action] = true
 	if int(options.keyInputMode)==1:
 		for action in ["attack","jump","dash","skill","super"]:
 			if result.get(action,false): result[action+"_pressed"]=true
