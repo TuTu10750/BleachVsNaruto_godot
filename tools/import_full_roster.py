@@ -66,7 +66,14 @@ class Document:
    for m in re.finditer(r'(?:\$(?:mc|attacker)_ctrler|\$assisterCtrler)\.(?:fire|addAttacker)\("([^"]+)"',body):
     name=m[1];found=next((s for f in fs[frame-1:frame+5] for s in f.values() if s['name']==name),None)
     if found:out[name]=copy.deepcopy(found)
-    else:self.errors.append({'sprite':cid,'frame':frame,'error':'Missing spawned display '+name})
+    else:
+     # Code-created displays (new <Class>() + addChild) have no timeline
+     # placement: guide-layer placeholders are not published into the SWF,
+     # so resolve the linked class via SymbolClass instead (same fallback
+     # finish_full_import.py already applies to byakuya after the fact).
+     linked=next((k for k,v in self.classes.items() if v==name),None)
+     if linked is not None:out[name]={'id':linked,'name':name,'matrix':[1,0,0,1,0,0]}
+     else:self.errors.append({'sprite':cid,'frame':frame,'error':'Missing spawned display '+name})
   return out
 
 def config(kind):
