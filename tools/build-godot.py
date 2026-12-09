@@ -1,8 +1,41 @@
 """Build the self-contained Godot Mac development application."""
-import argparse, pathlib, subprocess, sys, shutil
+import argparse, os, pathlib, subprocess, sys, shutil
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-GODOT=pathlib.Path('/Applications/Godot.app/Contents/MacOS/Godot')
-JAVA=pathlib.Path('/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home/bin/java')
+def _resolve(env_vars, path_names, local_rel):
+    for var in env_vars:
+        value = os.environ.get(var)
+        if value:
+            return pathlib.Path(value)
+    for name in path_names:
+        found = shutil.which(name)
+        if found:
+            return pathlib.Path(found)
+    if local_rel is not None:
+        candidate = ROOT.parent / 'tools' / local_rel
+        if candidate.exists():
+            return candidate
+    raise FileNotFoundError(
+        'Tool not found; set one of %s or put it on PATH' % (env_vars,))
+# Env first (BVNGODOT / BVN_JAVA / JAVA_HOME), then PATH, then this round's
+# install under ~/workspace/bvn-godot-check/tools/. The old macOS absolute
+# paths (/Applications/Godot.app/..., /Library/Java/.../temurin-17.jdk/...)
+# are intentionally NOT hard-coded any more; on macOS set BVNGODOT/JAVA_HOME.
+def _resolve_java():
+    if os.environ.get('BVN_JAVA'):
+        return pathlib.Path(os.environ['BVN_JAVA'])
+    if os.environ.get('JAVA_HOME'):
+        return pathlib.Path(os.environ['JAVA_HOME']) / 'bin' / 'java'
+    found = shutil.which('java')
+    if found:
+        return pathlib.Path(found)
+    candidate = ROOT.parent / 'tools' / 'temurin17' / 'bin' / 'java'
+    if candidate.exists():
+        return candidate
+    raise FileNotFoundError(
+        'Java not found; set BVN_JAVA or JAVA_HOME or put java on PATH')
+GODOT = _resolve(['BVNGODOT'], ['godot', 'Godot_v4.7.2-stable_linux.x86_64'],
+                 'Godot_v4.7.2-stable_linux.x86_64')
+JAVA = _resolve_java()
 parser=argparse.ArgumentParser()
 parser.add_argument('--import-assets',action='store_true',help='Regenerate the committed PNG/JSON/audio resources from local 3.4 SWFs')
 parser.add_argument('--import-full',action='store_true',help='Import every 3.4 fighter/form, assist, map, UI and combat effect')
