@@ -39,11 +39,10 @@
 #   这样不用登录 GitHub 也能下载。仓库本身就是公开的移植工程，
 #   IPA 里也没有任何密钥，所以公开附件没有额外风险。
 # Godot 版本：4.7.2（与本地工具链一致）
-# Runner：macos-26（2026-02-26 起 GA，arm64；macos-latest 目前也指向它，
-#   这里写死 macos-26，避免 alias 漂移）。
-#   Xcode 选本机上最新的 >=26 版本：有 Xcode 27 就用它（iOS 27 SDK），
-#   否则用 Xcode 26（iOS 26 SDK；部署目标是 iOS 16.0，编出的包一样能
-#   装到 iOS 27 手机上）。
+# Runner：macos-15（arm64；macos-26 池子连续两次排队 15 分钟抢不到机器，
+#   2026-12-09 16:33 / 16:50 两次运行都被取消，改 macos-15 再试）。
+#   Xcode 选本机上最新的 >=16 版本（macos-15 自带 Xcode 16.x，iOS 18 SDK；
+#   部署目标是 iOS 16.0，编出的包一样能装到 iOS 27 手机上）。
 #
 # 触发：手动触发（workflow_dispatch），外加推 ios-unsigned-ci 分支时自动跑一次。
 #   加 push 触发是因为这次没有可用的“点按钮触发”入口，push 分支本身
@@ -63,7 +62,7 @@ on:
 
 jobs:
   build-unsigned-ipa:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 360
     permissions:
       contents: write
@@ -148,17 +147,16 @@ jobs:
               print(f"{name}: patched, sha256 matches {got[:16]}...")
           PYEOF
 
-      - name: Select newest Xcode (>= 26)
+      - name: Select newest Xcode (>= 16)
         run: |
-          # 优先 Xcode 27（iOS 27 SDK），其次最新的 Xcode 26；都没有就明确失败。
+          # macos-15 自带 Xcode 16.x（iOS 18 SDK），选最新的 16；部署目标 16.0 不变。
           XCODE_APP=""
-          for cand in $(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -Vr) \
-                     $(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -Vr); do
+          for cand in $(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -Vr); do
             XCODE_APP="$cand"
             break
           done
           if [ -z "$XCODE_APP" ]; then
-            echo "ERROR: no Xcode 26+ found in /Applications" >&2
+            echo "ERROR: no Xcode 16+ found in /Applications" >&2
             ls /Applications/
             exit 1
           fi
