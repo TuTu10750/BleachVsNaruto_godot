@@ -13,6 +13,8 @@ var pos := Vector2.ZERO
 var ground_y := 365.0
 var drop_frames := 0
 var velocity := Vector2.ZERO
+var last_vel_x := 0.0
+var _last_vel_hold := 0
 var damping := Vector2.ZERO
 var facing := 1
 var hp := 1000.0
@@ -78,6 +80,15 @@ func reset_allowed():
 
 func in_air() -> bool:
 	return pos.y < ground_y - 0.01
+
+# Sync 2026-12-09 (ALIGNMENT.md §3.1): mirrors BaseGameSprite._lastVelX /
+# getLastVelX() added upstream in e3bc6092. Stores the last non-zero
+# horizontal displacement (2 substeps = 1 physics tick) and holds it for
+# 2 ticks after movement stops, then clears to 0. No consumer yet in
+# Godot: battle.gd body separation (18px push-apart) has no x-equal
+# tie-break; upstream uses it only in GameMainLogicCtrler.aIsOnLeft().
+func get_last_vel_x() -> float:
+	return last_vel_x
 
 func end_frame(label: String) -> int:
 	var start: int = int(data.labels[label])
@@ -265,6 +276,7 @@ func tick(keys: Dictionary):
 	physics_step()
 
 func physics_step():
+	var _step_start_x: float = pos.x
 	drop_frames=maxi(0,drop_frames-1)
 	if not move_target.is_empty():
 		var target = world.opponent(self)
@@ -296,6 +308,15 @@ func physics_step():
 			if was_air and floor_action!="":
 				var landing:=floor_action;floor_action="";play(landing)
 		pos.x=clampf(pos.x,10,world.width-10)
+	# _lastVelX sync (see get_last_vel_x): actual displacement this tick.
+	var _moved_x: float = pos.x - _step_start_x
+	if _moved_x != 0:
+		last_vel_x = _moved_x
+		_last_vel_hold = 2
+	elif _last_vel_hold > 0:
+		_last_vel_hold -= 1
+		if _last_vel_hold == 0:
+			last_vel_x = 0
 
 func update_hurt_fly(keys: Dictionary):
 	hurt_min_y=minf(hurt_min_y,pos.y)
