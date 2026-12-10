@@ -19,6 +19,10 @@ var tick := 0
 var tutorial_tick := 0
 var hit_regions: Array = []
 var hover := -1
+# 手机两段式点选：已选中的区域 key（"" = 无）。点一下选中（高亮+中文说明），
+# 再点一下同一项才确认进入；桌面真鼠标仍是点按即进，不变。
+var _touch_armed := ""
+var _last_screen := ""
 var changed_forms: Dictionary = {}
 var settings: Array = []
 var setting_index := 0
@@ -57,6 +61,10 @@ func setup(owner_game):
 
 func _physics_process(_delta):
 	tick+=1
+	if game:
+		if game.screen != _last_screen:
+			_last_screen = game.screen
+			_touch_armed = ""
 	if game and game.screen=="howtoplay":
 		tutorial_tick+=1
 		if tutorial_tick>=1210: begin_select()
@@ -156,6 +164,7 @@ func _draw():
 			if game.show_help:
 				draw_texture_rect(game.texture("res://assets/ui/movelist/movelist.jpg"),Rect2(0,0,800,600),false)
 				draw_set_button("BACK","返回",Vector2(350,520),true)
+	_draw_armed_hint()
 	if confirm_title: draw_confirm()
 
 func bitmap_width(text: String) -> float:
@@ -219,7 +228,9 @@ func draw_keys():
 		label_text("请按下一个键设置【"+BIND_CN[binding_capture]+"】",Vector2(400,417),20,Color.YELLOW,true)
 
 func draw_pause():
-	draw_rect(Rect2(0,0,800,600),Color(0,0,0,0.5))
+	var vw: float = get_viewport_rect().size.x
+	var ox: float = maxf(0.0, (vw - 800.0) * 0.5)
+	draw_rect(Rect2(-ox, 0, vw, 600), Color(0, 0, 0, 0.5))
 	var labels := ["GAME TITLE","MOVE LIST","BACK SELECT","CONTINUE"]
 	var cn := ["返回标题","出招表","返回选人","继续游戏"]
 	for i in range(4):
@@ -230,7 +241,9 @@ func draw_pause():
 func draw_confirm():
 	if confirm_title:
 		hit_regions.clear()
-		draw_rect(Rect2(0,0,800,600),Color(0,0,0,0.3))
+		var vw: float = get_viewport_rect().size.x
+		var ox: float = maxf(0.0, (vw - 800.0) * 0.5)
+		draw_rect(Rect2(-ox, 0, vw, 600), Color(0, 0, 0, 0.3))
 		draw_rect(Rect2(0,150,800,300),Color(0,0,0,0.8))
 		bitmap_text("BACK TITLE",Vector2(400,168))
 		label_text("返回到主菜单？",Vector2(400,310),20,Color.WHITE,true)
@@ -467,8 +480,116 @@ func activate_menu(index: int,child: bool):
 	elif index==4: game.screen="credits"
 	elif index==5: pass # Original 3.4 source leaves MORE GAMES without a callback.
 
+# --- 手机两段式点选的辅助函数（只供触屏分支用，鼠标/键盘逻辑不动） ---
+
+func _hit_at(point: Vector2) -> Dictionary:
+	for h in hit_regions:
+		if h.rect.has_point(point):
+			return h
+	return {}
+
+func _hit_at_key(key: String) -> Dictionary:
+	for h in hit_regions:
+		if _region_key(h) == key:
+			return h
+	return {}
+
+func _region_key(h: Dictionary) -> String:
+	if h.has("index"): return "index:%d:%s" % [h.index, str(h.child)]
+	if h.has("select_index"): return "select:%d" % h.select_index
+	if h.has("confirm"): return "map_confirm"
+	if h.has("map_step"): return "map_step:%d" % h.map_step
+	if h.has("setting"): return "setting:%d:%d" % [h.setting, h.get("step", 1)]
+	if h.has("pause"): return "pause:%d" % h.pause
+	if h.has("dialog"): return "dialog:%d" % h.dialog
+	if h.has("bind"): return "bind:%d" % h.bind
+	if h.has("skip"): return "skip"
+	if h.has("next"): return "next"
+	if h.has("result"): return "result:%d" % h.result
+	if h.has("result_exit"): return "result_exit"
+	if h.has("exit"): return "exit"
+	return ""
+
+func _region_is_stepper(h: Dictionary) -> bool:
+	# 步进型区域（选图左右箭头、设置行）点按即生效，不用两段式。
+	return h.has("map_step") or h.has("setting")
+
+func _region_select(h: Dictionary) -> void:
+	# 第一段点按：只选中（复用鼠标悬停那套赋值），显示高亮与中文说明，不进入。
+	if h.has("index"):
+		if h.child: submenu_index = h.index
+		else: menu_index = h.index; submenu_index = -1
+	if h.has("setting"): setting_index = h.setting
+	if h.has("pause"): pause_index = h.pause
+	if h.has("dialog"): dialog_choice = h.dialog
+	if h.has("bind"): binding_index = h.bind
+	if h.has("select_index"): cursors[0 if not confirmed[0] else 1] = h.select_index
+	if h.has("result"): result_choice = h.result
+
+func _region_activate(h: Dictionary) -> void:
+	# 第二段点按：执行该区域原本点按即做的事（与鼠标左键分支同一份逻辑）。
+	if h.has("index"): activate_menu(h.index, h.child)
+	if h.has("map_step"): map_index = posmod(map_index + h.map_step, data.maps.size())
+	if h.has("confirm"): launch_battle()
+	if h.has("select_index"):
+		var side := 0 if not confirmed[0] else 1
+		cursors[side] = h.select_index
+		confirm(side)
+	if h.has("setting"): setting(h.setting, h.get("step", 1))
+	if h.has("pause"): pause_action(h.pause)
+	if h.has("bind"): binding_index = h.bind; bind_key()
+	if h.has("skip"): begin_select()
+	if h.has("next"): result_action()
+	if h.has("result"): result_choice = h.result; result_action()
+	if h.has("result_exit"): confirm_title = true; dialog_choice = 1
+	if h.has("dialog"):
+		confirm_title = false
+		if h.dialog == 0: game.build_menu()
+	if h.has("exit"): game.build_menu()
+
+func _draw_armed_hint() -> void:
+	# 没原生选中态的区域（选图确认、结算继续/返回），已选中时在区域上方画个箭头，
+	# 提示再点一次确认；菜单/选人/设置/暂停本身就有高亮+中文，不用另画。
+	if _touch_armed == "":
+		return
+	if _touch_armed not in ["map_confirm", "next", "exit", "result_exit"]:
+		return
+	var h := _hit_at_key(_touch_armed)
+	if h.is_empty():
+		return
+	var rect: Rect2 = h.rect
+	symbol("common_ui", "select_arrow_mc", Vector2(rect.get_center().x, rect.position.y - 10))
+
 func input_event(event: InputEvent) -> bool:
 	if game.screen=="battle" and not game.paused and not game.show_help: return false
+	if event is InputEventScreenTouch:
+		if not event.pressed:
+			return true
+		# 手机两段式点选：点一下选中（高亮+中文说明），再点一下同一项才进入。
+		# 真机上触摸不再模拟鼠标（project.godot 已关），这里是触屏唯一入口；
+		# 桌面真鼠标仍走下面的 MouseButton 分支（点按即进，不变）。
+		var local_event := make_input_local(event) as InputEventScreenTouch
+		var h := _hit_at(local_event.position)
+		if h.is_empty():
+			_touch_armed = ""
+			return true
+		if _region_is_stepper(h):
+			_touch_armed = ""
+			_region_activate(h)
+			return true
+		var key := _region_key(h)
+		if key == "":
+			_region_activate(h)
+			return true
+		if _touch_armed == key:
+			_touch_armed = ""
+			_region_activate(h)
+			game.play_ui_sound("menu_confirm")
+		else:
+			_touch_armed = key
+			_region_select(h)
+			game.play_ui_sound("menu_select")
+		return true
 	if event is InputEventMouseMotion:
 		for h in hit_regions:
 			if h.rect.has_point(get_local_mouse_position()):
@@ -482,6 +603,7 @@ func input_event(event: InputEvent) -> bool:
 				if h.has("select_index"): cursors[0 if not confirmed[0] else 1]=h.select_index
 		return true
 	if event is InputEventMouseButton and event.pressed:
+		_touch_armed = ""
 		for h in hit_regions:
 			if h.rect.has_point(get_local_mouse_position()):
 				if h.has("index"): activate_menu(h.index,h.child)
@@ -506,6 +628,7 @@ func input_event(event: InputEvent) -> bool:
 				break
 		return true
 	if not event is InputEventKey or not event.pressed or event.echo: return true
+	_touch_armed = ""
 	var key: int = event.physical_keycode
 	if not waiting_key and key in [KEY_W,KEY_A,KEY_S,KEY_D,KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT,KEY_J,KEY_ENTER]: game.play_ui_sound("menu_confirm" if key in [KEY_J,KEY_ENTER] else "menu_select")
 	if waiting_key:
