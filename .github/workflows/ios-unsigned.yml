@@ -291,11 +291,15 @@ jobs:
             echo "ERROR: embedded.mobileprovision present, expected unsigned" >&2
             exit 1
           fi
-          if codesign -dv "$APP" 2>&1 | grep -q "not signed"; then
+          # 注意：codesign -dv 对未签名对象退出码为 1；本步开头是 set -euo pipefail，
+          # 直接写 codesign ... | grep 会因 codesign 退出 1 让管道整体失败、误走 else 分支。
+          # 先把输出存下来（|| true 吃掉退出码 1），再 grep 判。
+          CODESIGN_OUT=$(codesign -dv "$APP" 2>&1 || true)
+          if printf '%s' "$CODESIGN_OUT" | grep -q "not signed"; then
             echo "codesign: not signed (expected)"
           else
             echo "ERROR: app appears signed, expected unsigned" >&2
-            codesign -dv "$APP" || true
+            printf '%s\n' "$CODESIGN_OUT"
             exit 1
           fi
 
