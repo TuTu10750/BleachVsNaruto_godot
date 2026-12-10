@@ -98,6 +98,8 @@ func _ready():
 		round_time=int(options.fightTime)
 		mute=bool(config.get_value("game","mute",mute))
 	build_menu()
+	_relayout()
+	get_tree().root.size_changed.connect(_relayout)
 	if "--battle" in OS.get_cmdline_user_args(): start_battle(false)
 	if "--training" in OS.get_cmdline_user_args(): start_battle(true)
 
@@ -257,6 +259,8 @@ func ai_input_for(side: int) -> Dictionary:
 	return ai_controllers[side].decide()
 
 func _physics_process(_delta: float):
+	if get_viewport_rect().size != _last_view_size:
+		_relayout()
 	draw_tick += 1
 	if screen == "battle" and not paused and not show_help:
 		if intro > 0:
@@ -288,6 +292,22 @@ func _physics_process(_delta: float):
 			if end_tick>=165: finish_match_round()
 		if screen=="battle": update_camera()
 	queue_redraw()
+
+var _last_view_size := Vector2.ZERO
+
+# 全屏适配（stretch aspect=expand）：视口随屏幕宽高比变宽（横屏手机约 1298x600），
+# 800x600 玩法区保持原尺寸居中，不拉伸不变形；多出来的两侧由 _draw 铺舞台背景。
+func _relayout() -> void:
+	var vw: float = get_viewport_rect().size.x
+	if vw <= 0.0:
+		return
+	position.x = maxf(0.0, (vw - 800.0) * 0.5)
+	_last_view_size = get_viewport_rect().size
+	queue_redraw()
+	if original_ui:
+		original_ui.queue_redraw()
+	if touch_controls:
+		touch_controls.relayout()
 
 func update_camera():
 	var a: Vector2 = battle.fighters[0].pos
@@ -330,8 +350,17 @@ func label_text(text: String, point: Vector2, size: int, color := Color.WHITE, c
 	draw_string(font,Vector2(x,point.y),text,HORIZONTAL_ALIGNMENT_LEFT,-1,size,color)
 
 func _draw():
-	draw_rect(Rect2(0,0,800,600),Color("101b2a"))
-	if bg: draw_texture_rect(bg,Rect2(0,0,800,600),false)
+	var vw: float = get_viewport_rect().size.x
+	var ox: float = maxf(0.0, (vw - 800.0) * 0.5)
+	# 全屏底：先把舞台背景横向拉满整个视口当衬底（只露两侧条带），压暗后
+	# 再盖 800x600 的原画——玩法区本身不拉伸、不变形。
+	draw_rect(Rect2(-ox, 0, vw, 600), Color("101b2a"))
+	if bg:
+		draw_texture_rect(bg, Rect2(-ox, 0, vw, 600), false)
+		if ox > 0.0:
+			draw_rect(Rect2(-ox, 0, ox, 600), Color(0, 0, 0, 0.35))
+			draw_rect(Rect2(800, 0, ox, 600), Color(0, 0, 0, 0.35))
+		draw_texture_rect(bg, Rect2(0, 0, 800, 600), false)
 	if screen != "battle": return
 	var wt := world_transform()
 	draw_set_transform_matrix(wt)
@@ -343,7 +372,7 @@ func _draw():
 	for e in battle.effects:
 		if e.kind=="super":
 			draw_set_transform_matrix(Transform2D.IDENTITY)
-			draw_rect(Rect2(0,0,800,600),Color.BLACK)
+			draw_rect(Rect2(-ox, 0, vw, 600), Color.BLACK)
 			draw_set_transform_matrix(wt)
 			break
 	for trail in battle.shadows:
