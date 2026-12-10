@@ -39,10 +39,15 @@
 #   这样不用登录 GitHub 也能下载。仓库本身就是公开的移植工程，
 #   IPA 里也没有任何密钥，所以公开附件没有额外风险。
 # Godot 版本：4.7.2（与本地工具链一致）
-# Runner：macos-15（arm64；macos-26 池子连续两次排队 15 分钟抢不到机器，
-#   2026-12-09 16:33 / 16:50 两次运行都被取消，改 macos-15 再试）。
-#   Xcode 选本机上最新的 >=16 版本（macos-15 自带 Xcode 16.x，iOS 18 SDK；
-#   部署目标是 iOS 16.0，编出的包一样能装到 iOS 27 手机上）。
+# Runner：macos-26（arm64；Xcode 26，iOS 26 SDK）。
+#   2026-12-09 曾因 macos-26 池子连续两次排队 15 分钟抢不到机器
+#   （16:33 / 16:50 两次运行都被取消）改成 macos-15 再试；但第 19 次
+#   运行（48453004970）的 xcodebuild 日志证实：Godot 4.7.2 的发布模板
+#   引用了 iOS 26 SDK 才有的符号（CADynamicRange*、MTLTensorDomain），
+#   Xcode 16.4 / iPhoneOS18.5.sdk 链接不上（见下方 2026-12-10 根因一节），
+#   所以必须改回 macos-26 + Xcode 26。抢不到机器是容量问题，循环重试继续。
+#   Xcode 选本机上最新的 >=26 版本（macos-26 自带 Xcode 26.x，iOS 26 SDK；
+#   部署目标仍是 iOS 16.0，编出的包一样能装到 iOS 27 手机上）。
 #
 # 触发：手动触发（workflow_dispatch），外加推 ios-unsigned-ci 分支时自动跑一次。
 #   加 push 触发是因为这次没有可用的“点按钮触发”入口，push 分支本身
@@ -53,11 +58,25 @@
 # 已知耗时：首次导入要扫 57,469 个文件（本地弱 VM 上约 56 分钟，
 #   云 Mac 上预计 15–40 分钟），导出步骤给了 180 分钟超时。
 #
-# 2026-12-10 修法（运行 48344074748）：
-#   第 7 步导出第一次成功（图标修复证实有效），第 8 步 xcodebuild 以 exit 65 挂掉，
-#   日志拿不到，首要怀疑是签名冲突（见第 8 步注释）。第 8 步追加
-#   CODE_SIGN_STYLE=Manual，并把 xcodebuild 输出存成 xcodebuild.log，
-#   失败时作为 artifact 上传，免得下次再挂时又没日志。
+# 2026-12-10 根因（运行 48453004970，第 19 次）：
+#   第 8 步 xcodebuild 以 exit 65 挂掉，日志（Arue 下载的 xcodebuild.log，
+#   306 行）最后一步 Ld 报错：
+#     Undefined symbols for architecture arm64:
+#       "_CADynamicRangeAutomatic" / "_CADynamicRangeConstrainedHigh" /
+#       "_CADynamicRangeHigh" / "_CADynamicRangeStandard" / "_MTLTensorDomain"，
+#     均 referenced from libgodot.a[1144](metal_cpp.ios.template_release.arm64.o)；
+#     ld: symbol(s) not found for architecture arm64；** BUILD FAILED **。
+#   链接用的是 Xcode_16.4.app、iPhoneOS18.5.sdk。CADynamicRange* 四个符号
+#   在 Xcode 26.0 beta 的 QuartzCore 头文件里才标注
+#   API_AVAILABLE(macos(26.0), ios(26.0), tvos(26.0), visionos(26.0))，
+#   MTLTensorDomain 是 iOS 26 的 Metal 4 tensor API——iOS 18.5 SDK 里根本没有
+#   这些符号，所以链接不上。结论：Godot 4.7.2 的发布模板就是拿 iOS 26 SDK
+#   编的，必须用 Xcode 26（macos-26 runner）链接；这也是 Apple 自 2026-04-28
+#   起要求上传构建用 Xcode 26 / iOS 26 SDK 的同一条线。
+#   签名冲突的怀疑已被证伪：加了 CODE_SIGN_STYLE=Manual 照样 exit 65，
+#   且日志全文没有任何签名报错（全文无 signing / provisioning 相关错误）。
+#   Manual 和三个禁用签名 flag 保留（无害，防回退），不是根因。
+#   因此 runs-on 改回 macos-26，Xcode 选择步骤改回找最新的 Xcode 26。
 
 name: iOS unsigned build (cloud Mac)
 
@@ -68,7 +87,7 @@ on:
 
 jobs:
   build-unsigned-ipa:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 360
     permissions:
       contents: write
@@ -153,16 +172,19 @@ jobs:
               print(f"{name}: patched, sha256 matches {got[:16]}...")
           PYEOF
 
-      - name: Select newest Xcode (>= 16)
+      - name: Select newest Xcode (>= 26)
         run: |
-          # macos-15 自带 Xcode 16.x（iOS 18 SDK），选最新的 16；部署目标 16.0 不变。
+          # macos-26 自带 Xcode 26.x（iOS 26 SDK），选最新的 26；部署目标 16.0 不变。
+          # 注意：Godot 4.7.2 的发布模板引用了 iOS 26 SDK 才有的符号
+          # （CADynamicRange*、MTLTensorDomain），Xcode 16 / iOS 18.5 SDK 链接不上
+          # （运行 48453004970 的 xcodebuild.log 已证实），所以这里必须找 26。
           XCODE_APP=""
-          for cand in $(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -Vr); do
+          for cand in $(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -Vr); do
             XCODE_APP="$cand"
             break
           done
           if [ -z "$XCODE_APP" ]; then
-            echo "ERROR: no Xcode 16+ found in /Applications" >&2
+            echo "ERROR: no Xcode 26+ found in /Applications" >&2
             ls /Applications/
             exit 1
           fi
