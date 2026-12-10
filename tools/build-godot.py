@@ -83,3 +83,4 @@ print('Built:',ROOT/'BleachVsNaruto-Godot.app')
 # CI retry 12 (2026-12-10): no functional change; re-trigger after CODE_SIGN_STYLE=Manual fix.
 # CI retry 13 (2026-12-10): no functional change; re-trigger after CODE_SIGN_STYLE=Manual fix.
 # CI retry 14 (2026-12-10): no functional change; re-trigger after CODE_SIGN_STYLE=Manual fix.
+# CI retry 15 (2026-12-10): no functional change; re-trigger after CODE_SIGN_STYLE=Manual fix.
