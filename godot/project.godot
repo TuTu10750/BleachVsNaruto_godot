@@ -13,8 +13,20 @@ window/size/viewport_height=600
 window/size/window_width_override=1000
 window/size/window_height_override=750
 window/stretch/mode="canvas_items"
-; iOS 横屏格斗：0 = Landscape（只影响手持设备，Mac/桌面端无影响）。
-window/handheld/orientation=0
+; 全屏铺满：expand 让视口随屏幕宽高比展开（横屏手机上变宽、无黑边），
+; 800x600 玩法区由 game.gd 居中，见 _relayout()；只扩宽不拉伸，画面不变形。
+window/stretch/aspect="expand"
+; iOS 横屏格斗：4 = Sensor Landscape（两个横屏方向自动旋转）。
+; 之前是 0 = Landscape，导出的 Info.plist 里只有 LandscapeLeft 一个方向，
+; 手机转到反方向画面也不跟，看着就是朝电源键那边反的。
+; Sensor Landscape 导出后 UISupportedInterfaceOrientations 同时有
+; LandscapeLeft 和 LandscapeRight（本地导出验 Info.plist 确认）。
+window/handheld/orientation=4
+[input_devices]
+; 手机上不拿触摸模拟鼠标：菜单改走 InputEventScreenTouch 两段式点选
+;（点一下选中、再点一下确认），模拟鼠标会让点按和悬停同一帧发生，
+; 直接进菜单、中文说明永远看不到。桌面真鼠标不受影响。
+pointing/emulate_mouse_from_touch=false
 
 [rendering]
 renderer/rendering_method="gl_compatibility"
