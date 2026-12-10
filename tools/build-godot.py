@@ -80,3 +80,4 @@ print('Built:',ROOT/'BleachVsNaruto-Godot.app')
 # CI retry 9 (2026-12-09): no functional change; re-trigger after macOS runner capacity cancellation.
 # CI retry 10 (2026-12-09): no functional change; re-trigger after macOS runner capacity cancellation.
 # CI retry 11 (2026-12-09): no functional change; re-trigger after macOS runner capacity cancellation.
+# CI retry 12 (2026-12-10): no functional change; re-trigger after CODE_SIGN_STYLE=Manual fix.
